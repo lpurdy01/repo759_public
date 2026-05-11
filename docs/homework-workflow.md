@@ -58,12 +58,50 @@ agent was not just "the model." The agent was the combination of:
 
 That is the system an operator actually engineers.
 
+```mermaid
+graph TB
+    subgraph Context["Context Fed to LLM"]
+        GT["Permanent Ground Truth<br/>assignment specs · lecture context · course repo"]
+        DM["Distilled Memory<br/>AGENTS.md · CLAUDE.md · docs/"]
+        WS["Repository Workspace<br/>HWXX/ · evolving notes"]
+    end
+
+    LLM(["LLM Session<br/>(Claude Code)"])
+
+    subgraph Actions["Actions"]
+        SK["Scripts and Skills"]
+        SL["Slurm Jobs<br/>(Euler GPU nodes)"]
+    end
+
+    subgraph Artifacts["Artifacts and Records"]
+        RES["Results and Plots"]
+        TR["Transcripts"]
+        AT["Attribution Files"]
+    end
+
+    HR["Human Review<br/>and Conceptual Analysis"]
+
+    GT --> LLM
+    DM --> LLM
+    WS --> LLM
+    LLM --> SK
+    LLM --> TR
+    LLM --> AT
+    SK --> SL
+    SL --> RES
+    RES --> WS
+    TR --> HR
+    AT --> HR
+    RES --> HR
+    HR --> LLM
+```
+
 In practical terms, this meant the repository carried much of the intelligence
 that a normal chat session forgets: where trusted context lived, how cluster
 work had to be run, how outputs were verified, how submissions were composed,
 and how agent contributions were recorded.
 
-## What a Good Agent Needed
+## What A Good Agent Needs
 
 The workflow treated an effective agent as needing several kinds of support:
 
@@ -79,16 +117,51 @@ The workflow treated an effective agent as needing several kinds of support:
 - Traceability: transcript capture and attribution files showing what the agent
   did and how much of the final result was human-guided.
 
-Claude Code skills and broader public vocabulary around "context engineering"
-were still emerging while this repo was being built. Later public writing, such
-as Andrej Karpathy's LLM context-window notes, gave cleaner language to the same
-basic idea:
+All of these are in support of "context engineering". With a chat LLM interface you are responsible for making sure the context of the agent has correct and relevant information so it can effectively accomplish its task. Then you copy and paste feedback to develop and refine. 
+In an agentic workflow the agent is responsible for its own context engineering, and the quality of the context it can build for itself is dependent on the enviornmnet it is within, and the tools it has access to. 
+
+
+Over the time period (Q1 2026) that I was completing this course best practices and methods to accomplish the LLM's memory and refrence information was still being discussed. I thought RAG would be excessive and burdensom for this scale of project, and skills were only added to Claude Code a month before the semester started, so I built my own versions of the core primatives: 
+
+- static truth souces
+- knowledge distilations and memory
+- skills / mostly-static process memory
+
+```mermaid
+flowchart LR
+    subgraph A["Static Truth Sources"]
+        direction TB
+        a1["context_submodules/<br/>assignment specs"]
+        a2["lecture extracts"]
+        a3["public course repo"]
+    end
+    subgraph B["Knowledge Distillations and Memory"]
+        direction TB
+        b1["AGENTS.md"]
+        b2["CLAUDE.md"]
+        b3["docs/ operational rules"]
+    end
+    subgraph C["Skills and Process Memory"]
+        direction TB
+        c1["scripts/ workflows"]
+        c2["submission templates"]
+        c3["Slurm execution patterns"]
+    end
+    LLM(["LLM Context Window"])
+    A --> LLM
+    B --> LLM
+    C --> LLM
+```
+
+Later public writing, such as Andrej Karpathy's LLM context-window notes, gave cleaner language to the same basic idea:
 
 <https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f/revisions>
 
 This workflow built local versions of those ideas using ordinary repository
 structure: context folders, docs, scripts, templates, and repeatable
 verification loops.
+
+Where it fell short was in define relationship structures. On the next agentic framework I setup I think I will define skills using the standard structure, and add a relationship standard to the knowledge system as the llm-wiki concept describes. Zettelkesten notes help humanss start to structure their refrence and relation knowledge maps, and current research looks like it helps LLMs too. 
 
 ## Repository Roles
 
@@ -125,6 +198,20 @@ The private homework loop was:
 9. Manually write or heavily review conceptual explanations and analysis.
 10. Export the final Markdown submission to PDF.
 
+```mermaid
+flowchart TD
+    A["1. Convert specs and lecture<br/>to agent-readable formats"] --> B["2. Initialize HWXX/<br/>attribution and transcripts"]
+    B --> C["3. Develop locally<br/>with agent in repo context"]
+    C --> D["4. SCP source files to Euler"]
+    D --> E["5. Run via sbatch<br/>on GPU compute nodes"]
+    E --> F["6. Download outputs<br/>and generate plots"]
+    F --> G["7. Record attribution<br/>and prompt summaries"]
+    G --> H["8. Cache transcript"]
+    H --> I["9. Manually write<br/>conceptual analysis"]
+    I --> J["10. Export Markdown<br/>submission to PDF"]
+    J -.->|next assignment| A
+```
+
 ## Scope Control
 
 The workflow evolved during the course. Through the early assignments, I was
@@ -134,7 +221,7 @@ could nearly run the whole pipeline from assignment import to submission. That
 was technically interesting, but it also made the learning boundary too loose.
 
 After that point, the process needed tighter scope control: agents could help
-with code, profiling, performance evaluation, and mechanical composition, but I
+with code, profiling, performance evaluation, and mechanical composition, but I 
 kept more of the conceptual analysis and explanation work manual. The goal was
 not maximum automation. The goal was an accountable learning workflow where
 automation handled friction while I still had to understand the ideas.

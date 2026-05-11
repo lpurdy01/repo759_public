@@ -77,6 +77,24 @@ Local (repo759_public/)              Euler (~/)
 └──────────────┘             └──────────────┘
 ```
 
+```mermaid
+sequenceDiagram
+    participant L as Local repo
+    participant E as Euler Login Node
+    participant C as Euler Compute Node
+
+    Note over L: Write and review code locally
+    L->>E: scp task1.cu task1.sh euler:~/HW04/
+    L->>E: ssh euler — sbatch task1.sh
+    E->>C: Slurm schedules GPU job
+    C->>C: nvcc compile and run CUDA kernel
+    C->>E: Write output files to ~/HW04/
+    L->>E: ssh euler — squeue (poll status)
+    L->>L: scp euler:~/HW04/ output back
+    Note over L: Plot results and write analysis
+    L->>E: ssh euler — rm compiled binaries
+```
+
 ### Why SCP Instead of Git
 
 - Euler only needs source files and scripts — not the full repo, submodules, or docs
@@ -141,6 +159,17 @@ The Euler home directory stays organized as a flat set of project directories, e
 ---
 
 ## Workflow Overview
+
+```mermaid
+flowchart TD
+    INIT["Initialize HWXX/ structure"] --> DEV["Develop locally with agent"]
+    DEV --> EULER["SCP + sbatch on Euler GPU"]
+    EULER --> RESULTS["Download outputs & generate plots"]
+    RESULTS --> ATTR["Update attribution & cache transcript"]
+    ATTR --> WRITE["Write conceptual analysis manually"]
+    WRITE --> EXPORT["Export PDF & submit to Canvas"]
+    EXPORT -.->|next assignment| INIT
+```
 
 ### Starting a New Assignment
 

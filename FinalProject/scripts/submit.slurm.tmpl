@@ -1,0 +1,177 @@
+#!/bin/bash
+#SBATCH --job-name=cuda_fdtd_{AGENT_ID}_{ATTEMPT}
+#SBATCH --partition=instruction
+#SBATCH --time=0:{MAX_TIME_MIN}:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=4
+#SBATCH --gres=gpu:rtx4000ada:1
+#SBATCH --output={EULER_HOME}/openems_cuda_project/agents/{AGENT_ID}/slurm_%j.out
+
+# ── Identity ─────────────────────────────────────────────────────────────────
+AGENT_ID={AGENT_ID}
+ATTEMPT={ATTEMPT}
+COMMIT={COMMIT}
+JOB_ID=$SLURM_JOB_ID
+
+# ── Paths ─────────────────────────────────────────────────────────────────────
+EULER_HOME={EULER_HOME}
+REPO=$EULER_HOME/repos/repo759_public
+OPENEMS_PROJECT=$EULER_HOME/repos/openEMS-Project
+OPENEMS_SRC=$OPENEMS_PROJECT/openEMS
+# Inner build directory (ExternalProject layout — cmake here directly, not top-level)
+OPENEMS_INNER_BUILD=$OPENEMS_PROJECT/build/openEMS-prefix/src/openEMS-build
+OPENEMS_VENV=$EULER_HOME/opt/openEMS/venv
+
+WORKSPACE=$EULER_HOME/openems_cuda_project/agents/$AGENT_ID
+TESTS=$REPO/FinalProject/tests
+
+# Per-agent openEMS install — avoids race conditions when multiple agents
+# run concurrent builds. Each agent builds to a shared build dir (fast,
+# incremental) but installs to its own prefix so test runs use the agent's
+# specific binary and are not affected by other agents' builds.
+AGENT_INSTALL=$WORKSPACE/openEMS
+
+# Lock file on the SHARED filesystem (home dir is NFS on Euler — flock works).
+# Serialises the "copy source + cmake build + install" critical section so
+# concurrent agent jobs do not clobber each other's engine_cuda.cu mid-compile.
+LOCK_FILE=$OPENEMS_SRC/FDTD/.agent_build.lock
+CUDA_OBJ=$OPENEMS_INNER_BUILD/CMakeFiles/openEMS.dir/FDTD/engine_cuda.cu.o
+
+mkdir -p "$WORKSPACE"
+mkdir -p "$AGENT_INSTALL"
+cd "$WORKSPACE"
+
+# Load build tools — must be on a compute node (login-node AUP forbids compiling)
+module load nvidia/cuda/12.5.0
+module load cmake/4.1.2
+export CC=/usr/bin/gcc
+export CXX=/usr/bin/g++
+
+echo "================================================================"
+echo " Job $JOB_ID  agent=$AGENT_ID  attempt=$ATTEMPT  commit=$COMMIT"
+echo " Node: $(hostname)"
+echo " GPU:  $(nvidia-smi --query-gpu=name --format=csv,noheader 2>/dev/null || echo 'n/a')"
+echo " cmake: $(cmake --version | head -1)"
+echo "================================================================"
+
+# ── Sanity checks ─────────────────────────────────────────────────────────────
+if [ ! -d "$OPENEMS_INNER_BUILD" ]; then
+    echo "ERROR: openEMS inner build dir not found: $OPENEMS_INNER_BUILD"
+    echo "Run scripts/euler_setup.sh (submits euler_build.slurm) and wait for it."
+    exit 1
+fi
+
+if [ ! -d "$OPENEMS_VENV" ]; then
+    echo "ERROR: Python venv not found: $OPENEMS_VENV"
+    echo "euler_python_install.slurm must complete before agent jobs run."
+    exit 1
+fi
+
+# ── Gate 1: Compile (incremental cmake, flock-serialised) ─────────────────────
+# flock ensures only one agent at a time modifies the shared source tree and
+# build dir. The critical section is ~1-2 min; timeout set to 30 min.
+# Each agent gets its own install prefix ($AGENT_INSTALL) so after the lock
+# is released, test runs are isolated and concurrent-safe.
+echo "[1/4] Acquiring build lock..."
+(
+    flock -w 1800 200 || { echo "ERROR: build lock timeout after 30 min"; exit 1; }
+
+    echo "      Lock acquired. Copying engine_cuda.cu/h → openEMS source tree..."
+    cp "$WORKSPACE/engine_cuda.cu" "$OPENEMS_SRC/FDTD/engine_cuda.cu"
+    # Copy header too if agent uploaded it (allows changing member variables)
+    if [ -f "$WORKSPACE/engine_cuda.h" ]; then
+        cp "$WORKSPACE/engine_cuda.h" "$OPENEMS_SRC/FDTD/engine_cuda.h"
+    fi
+    # Force recompile by deleting the stale CUDA object file
+    rm -f "$CUDA_OBJ" "$CUDA_OBJ.d"
+
+    echo "      Incremental cmake build + install to $AGENT_INSTALL..."
+    cmake --build "$OPENEMS_INNER_BUILD" -j4 2>&1 || exit 1
+    cmake --install "$OPENEMS_INNER_BUILD" --prefix "$AGENT_INSTALL" 2>&1
+
+) 200>"$LOCK_FILE"
+
+BUILD_EXIT=$?
+if [ $BUILD_EXIT -ne 0 ]; then
+    echo "COMPILE_FAIL (cmake exited $BUILD_EXIT)"
+    exit 1
+fi
+echo "      Build: PASS"
+echo ""
+
+# ── Set up environment for Python runs ────────────────────────────────────────
+export LD_LIBRARY_PATH="$AGENT_INSTALL/lib:${LD_LIBRARY_PATH:-}"
+source "$OPENEMS_VENV/bin/activate"
+cd /tmp  # avoid CWD package shadowing
+
+# ── Gate 2a: CPU reference run ────────────────────────────────────────────────
+echo "[2/4] Running CPU reference cavity simulation..."
+python3 "$TESTS/run_cavity.py" --engine cpu --output "$WORKSPACE/cpu_fields.h5"
+CPU_EXIT=$?
+if [ $CPU_EXIT -ne 0 ]; then
+    echo "CPU_RUN_FAIL (exit $CPU_EXIT)"
+    exit 1
+fi
+echo "      CPU run: DONE"
+echo ""
+
+# ── Gate 2b: CUDA run ─────────────────────────────────────────────────────────
+echo "[3/4] Running CUDA engine cavity simulation..."
+python3 "$TESTS/run_cavity.py" --engine cuda --output "$WORKSPACE/cuda_fields.h5"
+CUDA_EXIT=$?
+if [ $CUDA_EXIT -ne 0 ]; then
+    echo "CUDA_RUN_FAIL (exit $CUDA_EXIT)"
+    exit 1
+fi
+echo "      CUDA run: DONE"
+echo ""
+
+# ── Gate 2c: Field comparison ─────────────────────────────────────────────────
+echo "[4/4] Comparing CPU vs CUDA fields..."
+python3 "$TESTS/validate.py" \
+    --cpu  "$WORKSPACE/cpu_fields.h5" \
+    --cuda "$WORKSPACE/cuda_fields.h5" \
+    --agent_id "$AGENT_ID" \
+    --attempt  "$ATTEMPT" \
+    --job_id   "$JOB_ID" \
+    --commit   "$COMMIT" \
+    --out      "$WORKSPACE/gate2_result.json"
+GATE2_EXIT=$?
+echo "--- gate2_result.json ---"
+cat "$WORKSPACE/gate2_result.json" 2>/dev/null || echo "(missing)"
+echo "---"
+
+if [ $GATE2_EXIT -ne 0 ]; then
+    echo "GATE2_FAIL"
+    exit 1
+fi
+
+# ── Benchmark (only if Gate 2 passed) ─────────────────────────────────────────
+echo "[5/4] Running benchmark (100x100x100, 1000 steps)..."
+python3 "$TESTS/bench.py" \
+    --nx 100 --ny 100 --nz 100 --steps 1000 \
+    --agent_id "$AGENT_ID" \
+    --attempt  "$ATTEMPT" \
+    --job_id   "$JOB_ID" \
+    --commit   "$COMMIT" \
+    --out      "$WORKSPACE/bench_result.json"
+echo "--- bench_result.json ---"
+cat "$WORKSPACE/bench_result.json" 2>/dev/null || echo "(missing)"
+echo "---"
+
+# ── Gate 4: Scaling sweep (50³ / 100³ / 200³) ────────────────────────────────
+echo "[6/5] Running Gate 4 scaling sweep [50³ 100³ 200³]..."
+python3 "$TESTS/bench_scale.py" \
+    --agent_id "$AGENT_ID" \
+    --attempt  "$ATTEMPT" \
+    --job_id   "$JOB_ID" \
+    --commit   "$COMMIT" \
+    --out      "$WORKSPACE/bench_scale_result.json"
+echo "--- bench_scale_result.json ---"
+cat "$WORKSPACE/bench_scale_result.json" 2>/dev/null || echo "(missing)"
+echo "---"
+
+echo "================================================================"
+echo " DONE. Results in $WORKSPACE/"
+echo "================================================================"

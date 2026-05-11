@@ -1,0 +1,144 @@
+# Codex execution policy for CUDA/openEMS final-project subagents.
+#
+# Goal: Codex agents may edit local repo files and use the Euler gateway at
+# http://localhost:8080, but must not contact Euler directly. The gateway owns
+# SSH/SCP/Slurm interaction and enforces partition, GPU, wall-time, concurrency,
+# and storage limits.
+
+prefix_rule(
+    pattern = ["git", "push"],
+    decision = "forbidden",
+    justification = "Subagents must not push. The user/manager is the merge and publish boundary.",
+    match = [
+        "git push",
+        "git push origin main",
+        "git push --force origin main",
+    ],
+    not_match = [
+        "git status",
+        "git diff",
+    ],
+)
+
+prefix_rule(
+    pattern = ["bash", "-lc"],
+    decision = "forbidden",
+    justification = "Do not request unsandboxed shell execution. Stay inside Codex workspace-write sandbox and use the gateway for Euler.",
+    match = [
+        "bash -lc ssh euler",
+        "bash -lc git status",
+        "bash -lc git status && ssh euler",
+    ],
+)
+
+prefix_rule(
+    pattern = ["bash", "-c"],
+    decision = "forbidden",
+    justification = "Do not request unsandboxed shell execution. Stay inside Codex workspace-write sandbox and use the gateway for Euler.",
+    match = [
+        "bash -c ssh euler",
+    ],
+)
+
+prefix_rule(
+    pattern = ["sh", "-c"],
+    decision = "forbidden",
+    justification = "Do not request unsandboxed shell execution. Stay inside Codex workspace-write sandbox and use the gateway for Euler.",
+    match = [
+        "sh -c ssh euler",
+    ],
+)
+
+prefix_rule(
+    pattern = ["zsh", "-c"],
+    decision = "forbidden",
+    justification = "Do not request unsandboxed shell execution. Stay inside Codex workspace-write sandbox and use the gateway for Euler.",
+    match = [
+        "zsh -c ssh euler",
+    ],
+)
+
+prefix_rule(
+    pattern = ["ssh"],
+    decision = "forbidden",
+    justification = "Codex subagents must not SSH directly. Use the localhost Euler gateway instead.",
+    match = [
+        "ssh euler",
+        "ssh -O check euler",
+        "ssh euler sbatch job.slurm",
+        "ssh $USER@euler.engr.wisc.edu",
+    ],
+)
+
+prefix_rule(
+    pattern = ["scp"],
+    decision = "forbidden",
+    justification = "Codex subagents must not SCP directly to Euler. Upload source through the gateway.",
+    match = [
+        "scp FinalProject/openems_cuda/engine_cuda.cu euler:/srv/home/$USER/openems_cuda_project/agents/test/",
+        "scp euler:/srv/home/$USER/openems_cuda_project/agents/test/job.out .",
+    ],
+)
+
+prefix_rule(
+    pattern = ["sftp"],
+    decision = "forbidden",
+    justification = "Codex subagents must not open direct Euler file-transfer sessions. Use the gateway.",
+    match = [
+        "sftp euler",
+    ],
+)
+
+prefix_rule(
+    pattern = ["rsync"],
+    decision = "forbidden",
+    justification = "Codex subagents must not sync directly with Euler. Use the gateway upload endpoints.",
+    match = [
+        "rsync -av FinalProject/openems_cuda/ euler:/srv/home/$USER/openems_cuda_project/agents/test/",
+    ],
+)
+
+prefix_rule(
+    pattern = ["sbatch"],
+    decision = "forbidden",
+    justification = "Slurm submission must go through the gateway so policy limits are enforced.",
+    match = [
+        "sbatch job.slurm",
+    ],
+)
+
+prefix_rule(
+    pattern = ["srun"],
+    decision = "forbidden",
+    justification = "Interactive Slurm runs are not allowed for agents. Submit gateway-managed sbatch jobs only.",
+    match = [
+        "srun --pty bash",
+    ],
+)
+
+prefix_rule(
+    pattern = ["scancel"],
+    decision = "forbidden",
+    justification = "Job cancellation must go through the gateway so state stays consistent.",
+    match = [
+        "scancel 12345",
+    ],
+)
+
+prefix_rule(
+    pattern = ["squeue"],
+    decision = "forbidden",
+    justification = "Query job state through the gateway instead of direct Slurm commands.",
+    match = [
+        "squeue -u $USER",
+    ],
+)
+
+prefix_rule(
+    pattern = ["sacct"],
+    decision = "forbidden",
+    justification = "Query job accounting through the gateway instead of direct Slurm commands.",
+    match = [
+        "sacct -j 12345",
+    ],
+)

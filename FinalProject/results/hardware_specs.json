@@ -1,0 +1,76 @@
+{
+  "_comment": "Hardware specs for Euler instruction partition, confirmed from HW05 ncu profiling (analyze_ncu.py) and nvidia-smi on euler02-04.",
+
+  "gpu": {
+    "name": "NVIDIA RTX 4000 Ada Generation",
+    "architecture": "Ada Lovelace",
+    "compute_capability": "sm_89",
+    "cuda_driver_version": "580.65.06",
+    "cuda_toolkit_version": "12.5.0",
+
+    "sm_count": 48,
+    "cuda_cores_per_sm": 128,
+    "cuda_cores_total": 6144,
+    "tensor_cores_per_sm": 4,
+
+    "memory_gb": 20,
+    "memory_type": "GDDR6",
+    "memory_bus_bits": 160,
+    "memory_clock_mhz": 9001,
+    "memory_bandwidth_gbps": 360.0,
+    "_memory_bandwidth_note": "9001 MT/s × 160-bit bus ÷ 8 = 180 GB/s per direction; 360 GB/s bidirectional. Confirmed ~74.2 FLOP/byte ridge point from HW05 profiling.",
+
+    "sm_clock_base_mhz": 2175,
+    "sm_clock_boost_mhz": 3105,
+    "_clock_note": "Boost clock observed via nvidia-smi on Euler compute nodes",
+
+    "peak_fp32_tflops_base": 26.7,
+    "peak_fp32_tflops_boost": 38.4,
+    "_fp32_note": "26.7 TFLOPS at base; ~38.4 TFLOPS at 3105 MHz boost. HW05 uses 26.7 as conservative value.",
+    "peak_fp64_tflops": 0.418,
+    "_fp64_note": "Ada Lovelace has no dedicated FP64 units — FP64 is 1/64 of FP32 throughput.",
+    "peak_int32_tops": 26.7,
+
+    "ridge_point_fp32_flop_per_byte": 74.2,
+    "_ridge_note": "26.7e12 FLOP/s ÷ 360e9 bytes/s = 74.2 FLOP/byte. A kernel must exceed this AI to be compute-bound rather than memory-bound.",
+
+    "l2_cache_mb": 32,
+    "l1_cache_per_sm_kb": 128,
+    "shared_memory_per_sm_kb": 100,
+
+    "tdp_w": 130,
+    "pcie_generation": 4,
+    "pcie_lanes": 16,
+    "pcie_bandwidth_gbps_unidirectional": 32.0,
+    "_pcie_note": "PCIe 4.0 x16 = 32 GB/s per direction theoretical. Measured opt004 upload: 25.6 GB/s (80% efficiency) with pinned memory + async transfers."
+  },
+
+  "cpu": {
+    "_note": "Euler instruction partition nodes euler02-04. Exact CPU model not confirmed — queried from Slurm node info.",
+    "node_names": ["euler02", "euler03", "euler04"],
+    "slurm_cpus_per_task_used": 4,
+    "openems_threads": 4,
+    "cpu_baseline_ms_per_step_100cube": 4.356,
+    "_cpu_note": "Measured on Euler with --cpus-per-task=4 (opt004_1 job 194063). CPU time includes openEMS Python overhead + 4-thread multithread engine."
+  },
+
+  "measured_bandwidth": {
+    "_note": "Derived from CUDA event timings in opt004_1 job 194063. 100^3 grid, float32 fields.",
+    "h2d_upload_gbps": 25.6,
+    "_h2d_note": "12 MB (3 volt arrays) ÷ 0.468 ms = 25.6 GB/s  (80% of PCIe 4.0 theoretical)",
+    "d2h_download_gbps": 18.9,
+    "_d2h_note": "12 MB (3 volt arrays) ÷ 0.636 ms = 18.9 GB/s  (59% of PCIe 4.0 theoretical)",
+    "d2h_slower_than_h2d": true,
+    "_asymmetry_note": "D→H is consistently slower than H→D on PCIe — known hardware characteristic.",
+    "device_kernel_effective_gbps": 140,
+    "_kernel_bw_note": "Estimated from timing only (no ncu yet). ~132 MB DRAM traffic ÷ 0.943 ms = 140 GB/s = 39% of 360 GB/s peak. Requires ncu confirmation."
+  },
+
+  "slurm_constraints": {
+    "partition": "instruction",
+    "max_wall_time_min": 30,
+    "gpu_type": "rtx4000ada",
+    "gpus_per_node": 1,
+    "max_concurrent_jobs": 5
+  }
+}

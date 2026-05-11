@@ -1,0 +1,223 @@
+{
+  "_doc": "Large-grid CPU vs CUDA scaling evidence for the final report. CPU data uses the standard openEMS CPU engine under a 4-core Slurm allocation. CUDA data uses opt011_1 source restored from main and run through the gateway. Values labeled openems_iter_ms_per_step come from openEMS' own 'Time for N iterations' line, excluding Python problem setup. End-to-end values include Python/openEMS setup overhead and are retained for reproducibility but are not the preferred performance metric for report plots.",
+  "date": "2026-05-03",
+  "platform": {
+    "cluster": "Euler instruction partition",
+    "node": "euler03.engr.wisc.edu",
+    "gpu": {
+      "name": "NVIDIA RTX 4000 Ada Generation",
+      "vram_mib": 20475
+    },
+    "cpu": {
+      "model": "AMD EPYC 9254 24-Core Processor",
+      "sockets": 2,
+      "physical_cores_total": 48,
+      "hardware_threads_total": 96,
+      "slurm_cpus_per_task_for_cpu_sweep": 4,
+      "l3_cache": "256 MiB (8 instances)",
+      "numa_nodes": 2
+    }
+  },
+  "jobs": {
+    "cuda_opt011_sweep": {
+      "gateway_job_id": "a3096c02820c",
+      "slurm_job_id": 351093,
+      "agent_id": "scale011",
+      "source": "opt011_1 engine_cuda.cu/h restored from main",
+      "status": "completed with Slurm OUT_OF_MEMORY noted after 600^3 setup",
+      "notes": "Successfully completed through 500^3. 600^3 was OOM-killed during standard openEMS problem/operator setup before Engine_CUDA Init OK, so this is not a clean GPU VRAM limit."
+    },
+    "cpu_standard_openems_sweep": {
+      "gateway_job_id": "5da269e9b224",
+      "slurm_job_id": 351112,
+      "agent_id": "cpuscale4",
+      "source": "standard openEMS CPU engine",
+      "status": "completed",
+      "notes": "The openEMS Python constructor did not accept numThreads=4, so the CPU run used the standard engine under Slurm --cpus-per-task=4."
+    },
+    "cancelled_cpu_calibration": {
+      "gateway_job_id": "de5943c622a9",
+      "slurm_job_id": 351110,
+      "requested_cpus_per_task": 32,
+      "status": "cancelled",
+      "notes": "32-core calibration stayed pending on the instruction GPU partition; cancelled to run the practical 4-core comparison."
+    }
+  },
+  "memory_model": {
+    "_doc": "For opt011_1 CUDA arrays: 6 field arrays at 4 bytes/cell plus 6 float2 coefficient arrays at 8 bytes/cell = approximately 72 bytes/cell. The same 18 float-equivalent arrays are used as a loose comparable estimate for CPU array memory.",
+    "bytes_per_cell_estimate": 72,
+    "formula": "6 * cells * sizeof(float) + 6 * cells * sizeof(float2)"
+  },
+  "sweep": [
+    {
+      "grid_n": 100,
+      "cells_millions": 1.0,
+      "steps_cuda": 100,
+      "steps_cpu": 200,
+      "estimated_arrays_gb": 0.072,
+      "cuda": {
+        "sampled_peak_used_mb": 347,
+        "openems_iter_ms_per_step": 1.732,
+        "end_to_end_ms_per_step": 15.806,
+        "kernel_subtotal_ms_per_step": 0.457,
+        "volt_kernel_ms_per_step": 0.256,
+        "curr_kernel_ms_per_step": 0.201
+      },
+      "cpu_4core": {
+        "openems_iter_ms_per_step": 2.959,
+        "end_to_end_ms_per_step": 7.774
+      },
+      "speedup_cuda_vs_cpu_4core_openems_iter": 1.708,
+      "cuda_kernel_fraction_of_cuda_openems_iter": 0.264
+    },
+    {
+      "grid_n": 150,
+      "cells_millions": 3.375,
+      "steps_cuda": 80,
+      "steps_cpu": 160,
+      "estimated_arrays_gb": 0.243,
+      "cuda": {
+        "sampled_peak_used_mb": 443,
+        "openems_iter_ms_per_step": 6.842,
+        "end_to_end_ms_per_step": 49.207,
+        "kernel_subtotal_ms_per_step": 1.431,
+        "volt_kernel_ms_per_step": 0.813,
+        "curr_kernel_ms_per_step": 0.618
+      },
+      "cpu_4core": {
+        "openems_iter_ms_per_step": 11.45,
+        "end_to_end_ms_per_step": 31.852
+      },
+      "speedup_cuda_vs_cpu_4core_openems_iter": 1.673,
+      "cuda_kernel_fraction_of_cuda_openems_iter": 0.209
+    },
+    {
+      "grid_n": 200,
+      "cells_millions": 8.0,
+      "steps_cuda": 60,
+      "steps_cpu": 100,
+      "estimated_arrays_gb": 0.576,
+      "cuda": {
+        "sampled_peak_used_mb": 823,
+        "openems_iter_ms_per_step": 18.967,
+        "end_to_end_ms_per_step": 157.022,
+        "kernel_subtotal_ms_per_step": 3.456,
+        "volt_kernel_ms_per_step": 2.019,
+        "curr_kernel_ms_per_step": 1.436
+      },
+      "cpu_4core": {
+        "openems_iter_ms_per_step": 28.513,
+        "end_to_end_ms_per_step": 108.16
+      },
+      "speedup_cuda_vs_cpu_4core_openems_iter": 1.503,
+      "cuda_kernel_fraction_of_cuda_openems_iter": 0.182
+    },
+    {
+      "grid_n": 250,
+      "cells_millions": 15.625,
+      "steps_cuda": 40,
+      "steps_cpu": 60,
+      "estimated_arrays_gb": 1.125,
+      "cuda": {
+        "sampled_peak_used_mb": 1377,
+        "openems_iter_ms_per_step": 51.176,
+        "end_to_end_ms_per_step": 448.37,
+        "kernel_subtotal_ms_per_step": 8.653,
+        "volt_kernel_ms_per_step": 6.128,
+        "curr_kernel_ms_per_step": 2.525
+      },
+      "cpu_4core": {
+        "openems_iter_ms_per_step": 55.382,
+        "end_to_end_ms_per_step": 318.232
+      },
+      "speedup_cuda_vs_cpu_4core_openems_iter": 1.082,
+      "cuda_kernel_fraction_of_cuda_openems_iter": 0.169
+    },
+    {
+      "grid_n": 300,
+      "cells_millions": 27.0,
+      "steps_cuda": 30,
+      "steps_cpu": 40,
+      "estimated_arrays_gb": 1.944,
+      "cuda": {
+        "sampled_peak_used_mb": 2181,
+        "openems_iter_ms_per_step": 118.489,
+        "end_to_end_ms_per_step": 1061.609,
+        "kernel_subtotal_ms_per_step": 16.826,
+        "volt_kernel_ms_per_step": 12.729,
+        "curr_kernel_ms_per_step": 4.097
+      },
+      "cpu_4core": {
+        "openems_iter_ms_per_step": 106.25,
+        "end_to_end_ms_per_step": 765.085
+      },
+      "speedup_cuda_vs_cpu_4core_openems_iter": 0.897,
+      "cuda_kernel_fraction_of_cuda_openems_iter": 0.142
+    },
+    {
+      "grid_n": 400,
+      "cells_millions": 64.0,
+      "steps_cuda": 20,
+      "steps_cpu": 20,
+      "estimated_arrays_gb": 4.608,
+      "cuda": {
+        "sampled_peak_used_mb": 4651,
+        "openems_iter_ms_per_step": 1027.5,
+        "end_to_end_ms_per_step": 4297.13,
+        "kernel_subtotal_ms_per_step": 31.06,
+        "volt_kernel_ms_per_step": 23.531,
+        "curr_kernel_ms_per_step": 7.529
+      },
+      "cpu_4core": {
+        "openems_iter_ms_per_step": 215.0,
+        "end_to_end_ms_per_step": 3306.496
+      },
+      "speedup_cuda_vs_cpu_4core_openems_iter": 0.209,
+      "cuda_kernel_fraction_of_cuda_openems_iter": 0.03
+    },
+    {
+      "grid_n": 500,
+      "cells_millions": 125.0,
+      "steps_cuda": 12,
+      "steps_cpu": 12,
+      "estimated_arrays_gb": 9.0,
+      "cuda": {
+        "sampled_peak_used_mb": 8927,
+        "openems_iter_ms_per_step": 3284.167,
+        "end_to_end_ms_per_step": 29397.383,
+        "kernel_subtotal_ms_per_step": 67.309,
+        "volt_kernel_ms_per_step": 58.952,
+        "curr_kernel_ms_per_step": 8.357
+      },
+      "cpu_4core": {
+        "openems_iter_ms_per_step": 447.5,
+        "end_to_end_ms_per_step": 24569.97
+      },
+      "speedup_cuda_vs_cpu_4core_openems_iter": 0.136,
+      "cuda_kernel_fraction_of_cuda_openems_iter": 0.02
+    },
+    {
+      "grid_n": 600,
+      "cells_millions": 216.0,
+      "steps_cuda": 8,
+      "steps_cpu": null,
+      "estimated_arrays_gb": 15.55,
+      "cuda": {
+        "status": "oom_killed_during_openems_setup",
+        "sampled_peak_used_mb": null,
+        "openems_iter_ms_per_step": null,
+        "end_to_end_ms_per_step": null,
+        "kernel_subtotal_ms_per_step": null
+      },
+      "cpu_4core": null,
+      "speedup_cuda_vs_cpu_4core_openems_iter": null,
+      "cuda_kernel_fraction_of_cuda_openems_iter": null
+    }
+  ],
+  "plotting_notes": [
+    "Use openems_iter_ms_per_step for CPU-vs-CUDA scaling plots; end_to_end_ms_per_step includes Python and setup overhead and exaggerates large-grid setup costs.",
+    "A useful report figure is grid_n vs speedup_cuda_vs_cpu_4core_openems_iter, showing crossover near 250-300^3 and collapse by 400^3.",
+    "Another useful figure is grid_n vs cuda_kernel_fraction_of_cuda_openems_iter, showing that kernels become only 2-3% of CUDA iteration time at 400^3-500^3.",
+    "Memory plot: estimated_arrays_gb or sampled_peak_used_mb vs grid_n, showing 100^3 is far below RTX 4000 Ada capacity while 500^3 still uses under 9 GB sampled GPU memory."
+  ]
+}

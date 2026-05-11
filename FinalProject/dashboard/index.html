@@ -1,0 +1,1137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CUDA Swarm Monitor — repo759_public</title>
+<style>
+  :root {
+    --bg:          #0d1117;
+    --surface:     #161b22;
+    --surface2:    #1c2230;
+    --border:      #30363d;
+    --text:        #e6edf3;
+    --text-muted:  #8b949e;
+    --text-dim:    #484f58;
+    --green:       #3fb950;
+    --green-dim:   #1a3a20;
+    --yellow:      #d29922;
+    --yellow-dim:  #3a2d0a;
+    --blue:        #58a6ff;
+    --blue-dim:    #0d2240;
+    --red:         #f85149;
+    --red-dim:     #3a0f0d;
+    --purple:      #bc8cff;
+    --purple-dim:  #2a1a40;
+    --orange:      #e3b341;
+    --accent:      #1f6feb;
+    --font-mono:   "SF Mono", "Fira Code", "Cascadia Code", Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 14px;
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+
+  /* ── Header ─────────────────────────────────────────────────────────────── */
+  header {
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    padding: 0 24px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 56px;
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+  .header-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .logo {
+    font-size: 18px;
+    font-weight: 700;
+    letter-spacing: -0.3px;
+    color: var(--text);
+  }
+  .logo span { color: var(--blue); }
+  .badge-tag {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    background: var(--blue-dim);
+    color: var(--blue);
+    border: 1px solid var(--accent);
+    border-radius: 4px;
+    padding: 2px 7px;
+  }
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  #refresh-timer {
+    font-family: var(--font-mono);
+    font-size: 12px;
+    color: var(--text-muted);
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 5px 14px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .btn:hover { border-color: var(--blue); background: var(--blue-dim); }
+  .btn svg { width: 14px; height: 14px; }
+
+  /* ── Layout ──────────────────────────────────────────────────────────────── */
+  .page { max-width: 1400px; margin: 0 auto; padding: 24px; }
+
+  /* ── Status bar ──────────────────────────────────────────────────────────── */
+  .status-bar {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+    margin-bottom: 24px;
+  }
+  .stat-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+  }
+  .stat-label {
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--text-muted);
+    margin-bottom: 8px;
+  }
+  .stat-value {
+    font-size: 22px;
+    font-weight: 700;
+    font-family: var(--font-mono);
+    line-height: 1;
+  }
+  .stat-sub {
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: 4px;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    border-radius: 20px;
+    padding: 3px 10px;
+  }
+  .pill-dot {
+    width: 7px; height: 7px; border-radius: 50%;
+  }
+  .pill.ok     { background: var(--green-dim);  color: var(--green);  }
+  .pill.warn   { background: var(--yellow-dim); color: var(--yellow); }
+  .pill.err    { background: var(--red-dim);    color: var(--red);    }
+  .pill.info   { background: var(--blue-dim);   color: var(--blue);   }
+  .pill.ok   .pill-dot   { background: var(--green);  }
+  .pill.warn .pill-dot   { background: var(--yellow); }
+  .pill.err  .pill-dot   { background: var(--red);    }
+  .pill.info .pill-dot   { background: var(--blue);   }
+
+  /* ── Section headers ─────────────────────────────────────────────────────── */
+  .section { margin-bottom: 28px; }
+  .section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+  .section-title {
+    font-size: 13px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.8px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .section-title::before {
+    content: '';
+    display: block;
+    width: 3px; height: 14px;
+    background: var(--blue);
+    border-radius: 2px;
+  }
+
+  /* ── Agent cards ─────────────────────────────────────────────────────────── */
+  .agent-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 12px;
+  }
+  .agent-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+    position: relative;
+    transition: border-color 0.15s;
+  }
+  .agent-card:hover { border-color: #484f58; }
+  .agent-card.merged        { border-left: 3px solid var(--green);  }
+  .agent-card.awaiting_approval { border-left: 3px solid var(--yellow); }
+  .agent-card.running       { border-left: 3px solid var(--blue);   }
+  .agent-card.failed        { border-left: 3px solid var(--red);    }
+  .agent-card.proposal      { border-left: 3px solid var(--purple); }
+
+  .agent-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .agent-id {
+    font-family: var(--font-mono);
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--text);
+  }
+  .agent-attempt {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+  .agent-status {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 20px;
+  }
+  .status-merged        { background: var(--green-dim);  color: var(--green);  }
+  .status-awaiting_approval { background: var(--yellow-dim); color: var(--yellow); }
+  .status-running       { background: var(--blue-dim);   color: var(--blue);   }
+  .status-failed        { background: var(--red-dim);    color: var(--red);    }
+  .status-proposal      { background: var(--purple-dim); color: var(--purple); }
+
+  .agent-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .agent-meta-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 12px;
+  }
+  .meta-key { color: var(--text-muted); }
+  .meta-val {
+    font-family: var(--font-mono);
+    color: var(--text);
+  }
+  .phase-chip {
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    padding: 2px 6px;
+    border-radius: 3px;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text-muted);
+  }
+
+  /* ── Performance table ───────────────────────────────────────────────────── */
+  .table-wrap {
+    overflow-x: auto;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12.5px;
+  }
+  thead { background: var(--surface2); }
+  th {
+    text-align: left;
+    padding: 10px 14px;
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  th.right, td.right { text-align: right; }
+  th.center, td.center { text-align: center; }
+  td {
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: middle;
+  }
+  tr:last-child td { border-bottom: none; }
+  tbody tr { background: var(--surface); }
+  tbody tr:nth-child(even) { background: var(--surface2); }
+  tbody tr:hover { background: #1c2a38; }
+
+  .mono { font-family: var(--font-mono); }
+  .text-green { color: var(--green); }
+  .text-yellow { color: var(--yellow); }
+  .text-red { color: var(--red); }
+  .text-blue { color: var(--blue); }
+  .text-purple { color: var(--purple); }
+  .text-muted { color: var(--text-muted); }
+  .text-dim { color: var(--text-dim); }
+
+  .speedup-bar-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .speedup-bar {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--green);
+    min-width: 2px;
+    transition: width 0.3s;
+  }
+  .speedup-bar.under { background: var(--red); }
+  .speedup-bar.near  { background: var(--yellow); }
+
+  /* ── Kernel efficiency ───────────────────────────────────────────────────── */
+  .metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+  }
+  .metric-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px 18px;
+  }
+  .metric-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--text-muted);
+    margin-bottom: 10px;
+  }
+  .metric-big {
+    font-family: var(--font-mono);
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1;
+    margin-bottom: 4px;
+  }
+  .metric-desc {
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.4;
+  }
+  .progress-wrap {
+    margin-top: 10px;
+    height: 8px;
+    background: var(--surface2);
+    border-radius: 4px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+  }
+  .progress-fill {
+    height: 100%;
+    border-radius: 4px;
+    transition: width 0.4s ease;
+  }
+  .progress-fill.kernel  { background: linear-gradient(90deg, var(--blue), var(--purple)); }
+  .progress-fill.pcie    { background: linear-gradient(90deg, var(--red), var(--yellow)); }
+  .progress-fill.overhead { background: var(--text-dim); }
+
+  /* ── Token cost ──────────────────────────────────────────────────────────── */
+  .cost-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  @media (max-width: 700px) { .cost-grid { grid-template-columns: 1fr; } }
+  .cost-breakdown {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+  }
+  .cost-title {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    margin-bottom: 12px;
+  }
+  .cost-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 6px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 12px;
+  }
+  .cost-row:last-child { border-bottom: none; }
+  .cost-label { color: var(--text-muted); }
+  .cost-amt { font-family: var(--font-mono); font-weight: 700; }
+  .cost-total {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 0 0;
+    border-top: 1px solid var(--border);
+    margin-top: 6px;
+    font-size: 14px;
+    font-weight: 700;
+  }
+  .cost-total-label { color: var(--text); }
+  .cost-total-amt {
+    font-family: var(--font-mono);
+    color: var(--orange);
+    font-size: 16px;
+  }
+
+  /* ── Timing breakdown mini-chart ─────────────────────────────────────────── */
+  .timing-strip {
+    display: flex;
+    height: 20px;
+    border-radius: 4px;
+    overflow: hidden;
+    margin: 6px 0 2px;
+    gap: 1px;
+  }
+  .timing-seg {
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.3px;
+    overflow: hidden;
+    white-space: nowrap;
+    transition: flex 0.3s;
+  }
+  .seg-h2d      { background: #1e40af; color: #93c5fd; }
+  .seg-volt     { background: #065f46; color: #6ee7b7; }
+  .seg-curr     { background: #14532d; color: #86efac; }
+  .seg-d2h      { background: #7c2d12; color: #fdba74; }
+  .seg-overhead { background: #374151; color: #9ca3af; }
+  .seg-prefetch { background: #1e3a5f; color: #7dd3fc; }
+
+  .timing-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    color: var(--text-muted);
+  }
+  .legend-dot {
+    width: 8px; height: 8px; border-radius: 2px;
+  }
+  .ld-h2d      { background: #1e40af; }
+  .ld-volt     { background: #065f46; }
+  .ld-curr     { background: #14532d; }
+  .ld-d2h      { background: #7c2d12; }
+  .ld-overhead { background: #374151; }
+
+  /* ── Last updated / error ────────────────────────────────────────────────── */
+  .footer {
+    text-align: center;
+    font-size: 11px;
+    color: var(--text-dim);
+    padding: 24px 0 8px;
+    font-family: var(--font-mono);
+  }
+  .error-banner {
+    background: var(--red-dim);
+    border: 1px solid var(--red);
+    color: var(--red);
+    border-radius: 6px;
+    padding: 10px 14px;
+    font-size: 12px;
+    font-family: var(--font-mono);
+    margin-bottom: 16px;
+    display: none;
+  }
+
+  /* ── Spinner ─────────────────────────────────────────────────────────────── */
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .spinning { animation: spin 1s linear infinite; display: inline-block; }
+
+  /* ── Tooltip ─────────────────────────────────────────────────────────────── */
+  [title] { cursor: help; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="header-left">
+    <span class="logo">CUDA <span>Swarm</span> Monitor</span>
+    <span class="badge-tag">repo759_public · RTX4000Ada</span>
+  </div>
+  <div class="header-right">
+    <span id="refresh-timer">refreshing in 10s</span>
+    <button class="btn" onclick="refresh()">
+      <svg id="refresh-icon" viewBox="0 0 16 16" fill="currentColor">
+        <path d="M8 3a5 5 0 1 0 4.546 2.914.5.5 0 0 1 .908-.417A6 6 0 1 1 8 2v1z"/>
+        <path d="M8 4.466V.534a.25.25 0 0 1 .41-.192l2.36 1.966c.12.1.12.284 0 .384L8.41 4.658A.25.25 0 0 1 8 4.466z"/>
+      </svg>
+      Refresh
+    </button>
+  </div>
+</header>
+
+<div class="page">
+
+  <div class="error-banner" id="error-banner"></div>
+
+  <!-- Connection status row -->
+  <div class="status-bar" id="status-bar">
+    <div class="stat-card">
+      <div class="stat-label">Gateway</div>
+      <div class="stat-value" id="stat-gateway">—</div>
+      <div class="stat-sub" id="stat-gateway-sub">checking…</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Euler HPC</div>
+      <div class="stat-value" id="stat-euler">—</div>
+      <div class="stat-sub" id="stat-euler-sub">waiting for gateway</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Active Agents</div>
+      <div class="stat-value text-blue" id="stat-agents">—</div>
+      <div class="stat-sub" id="stat-agents-sub">from swarm state</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Best Speedup</div>
+      <div class="stat-value text-green" id="stat-speedup">—</div>
+      <div class="stat-sub" id="stat-speedup-sub">vs CPU baseline</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Slurm Slots</div>
+      <div class="stat-value" id="stat-slots">—</div>
+      <div class="stat-sub" id="stat-slots-sub">free of 5 max</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Last Refresh</div>
+      <div class="stat-value" id="stat-updated" style="font-size:14px">—</div>
+      <div class="stat-sub">auto every 10s</div>
+    </div>
+  </div>
+
+  <!-- Agent swarm -->
+  <div class="section">
+    <div class="section-header">
+      <div class="section-title">Agent Swarm</div>
+      <span id="agent-count-badge" class="pill info"><span class="pill-dot"></span><span id="agent-count-text">loading</span></span>
+    </div>
+    <div class="agent-grid" id="agent-grid">
+      <div class="agent-card" style="opacity:0.4">
+        <div class="agent-header"><div class="agent-id">loading…</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Performance history -->
+  <div class="section">
+    <div class="section-header">
+      <div class="section-title">Performance History</div>
+      <span class="pill ok"><span class="pill-dot"></span>Gate 2 PASS all merged</span>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Iteration</th>
+            <th>Approach</th>
+            <th class="right">CUDA ms/step</th>
+            <th class="right">CPU ms/step</th>
+            <th>Speedup</th>
+            <th>H→D</th>
+            <th>Kernel</th>
+            <th>D→H</th>
+            <th class="center">Gate 2</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="perf-tbody"></tbody>
+      </table>
+    </div>
+    <div class="timing-legend" style="margin-top:10px;padding-left:4px;">
+      <div class="legend-item"><div class="legend-dot ld-h2d"></div>H→D upload</div>
+      <div class="legend-item"><div class="legend-dot ld-volt"></div>volt kernel</div>
+      <div class="legend-item"><div class="legend-dot ld-curr"></div>curr kernel</div>
+      <div class="legend-item"><div class="legend-dot ld-d2h"></div>D→H download</div>
+      <div class="legend-item"><div class="legend-dot ld-overhead"></div>overhead</div>
+    </div>
+  </div>
+
+  <!-- Two-column: kernel efficiency + token costs -->
+  <div style="display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-bottom:28px;">
+    <!-- Kernel efficiency -->
+    <div class="section" style="margin-bottom:0">
+      <div class="section-header"><div class="section-title">Best Iteration Breakdown</div></div>
+      <div class="metrics-grid" id="efficiency-grid">
+        <!-- filled by JS -->
+      </div>
+    </div>
+
+    <!-- Token costs -->
+    <div class="section" style="margin-bottom:0">
+      <div class="section-header"><div class="section-title">Token Cost Tracker</div></div>
+      <div class="cost-grid" id="cost-section">
+        <!-- filled by JS -->
+      </div>
+    </div>
+  </div>
+
+</div><!-- /page -->
+
+<div class="footer" id="footer">last updated: —</div>
+
+<script>
+'use strict';
+
+// ─── Static performance data (from results/iterations.json) ──────────────────
+const ITERATIONS = [
+  {id:"opt001_1", agent:"opt001", attempt:1, date:"2026-03-05",
+   cuda_ms:48.7, cpu_ms:4.3, speedup:0.089, status:"merged", gate2:true,
+   timing:{h2d:null, volt:null, curr:null, d2h:null},
+   approach:"Pinned shadow buffers + thread guard + selective upload",
+   bottleneck:"PCIe saturated every step — 74 MB/step forced upload+download regardless"},
+  {id:"opt002_1", agent:"opt002", attempt:1, date:"2026-03-05",
+   cuda_ms:null, cpu_ms:null, speedup:null, status:"superseded", gate2:null,
+   timing:null,
+   approach:"Lazy/on-demand host↔GPU sync proposal",
+   bottleneck:"Superseded before benchmarked"},
+  {id:"opt003_1", agent:"opt003", attempt:1, date:"2026-03-06",
+   cuda_ms:5.236, cpu_ms:4.475, speedup:0.855, status:"merged", gate2:true,
+   timing:{h2d:1.404, volt:0.450, curr:0.451, d2h:1.426, overhead:1.505},
+   approach:"Fixed m_type=CUDA bug + CUDA event timing",
+   bottleneck:"PCIe = 54% of wall time: 1.4ms upload + 1.4ms download per step"},
+  {id:"opt004_1", agent:"opt004", attempt:1, date:"2026-03-07",
+   cuda_ms:3.506, cpu_ms:4.356, speedup:1.24, status:"merged", gate2:true,
+   timing:{h2d:0.468, volt:0.485, curr:0.458, d2h:0.636, overhead:1.459},
+   approach:"Dirty-flag lazy sync: GPU-resident fields",
+   bottleneck:"D→H still 0.636ms/step — probe extensions force full array download"},
+  {id:"opt005_1", agent:"opt005", attempt:1, date:"2026-03-07",
+   cuda_ms:7.06, cpu_ms:3.65, speedup:0.52, status:"merged", gate2:true,
+   timing:{h2d:1.460, volt:0.487, curr:0.462, d2h:3.338, overhead:1.313},
+   approach:"cudaMallocManaged unified memory + PrefetchAsync",
+   bottleneck:"PrefetchToHost 3.34ms — page-table migration ~5× slower than pinned memcpy"},
+  {id:"opt006_1", agent:"opt006", attempt:1, date:"2026-03-07",
+   cuda_ms:2.566, cpu_ms:3.652, speedup:1.42, status:"merged", gate2:true,
+   timing:{h2d:0.099, volt:0.515, curr:0.539, d2h:0, overhead:1.413},
+   approach:"cudaMemAdvise GPU-resident + shared-memory tiling (9×9×9 halo)",
+   bottleneck:"~1.4ms/step CPU extension callbacks via PCIe direct-mapped reads"},
+  {id:"opt007_1", agent:"opt007", attempt:1, date:"2026-03-07",
+   cuda_ms:1.875, cpu_ms:3.625, speedup:1.934, status:"merged", gate2:true,
+   timing:{h2d:0.097, volt:0.277, curr:0.216, d2h:0, overhead:1.285},
+   approach:"Fixed warp coalescing dim3(32,4,4) + float2 interleaved coefficients",
+   bottleneck:"~1.28ms/step non-kernel: extension callbacks + cudaStreamSynchronize"},
+  {id:"opt008_1", agent:"opt008", attempt:1, date:"2026-03-07",
+   cuda_ms:1.993, cpu_ms:3.986, speedup:2.001, status:"merged", gate2:true,
+   timing:{h2d:0, volt:0.354, curr:0.286, d2h:0, overhead:1.353},
+   approach:"Deferred lazy sync via m_kernel_in_flight flag",
+   bottleneck:"cudaStreamSynchronize driver latency ~1.35ms — fundamental floor without in-kernel probes"},
+];
+
+// ─── Cost constants ───────────────────────────────────────────────────────────
+const COSTS = {
+  proposal_tokens_k: 8,
+  proposal_cost: 0.05,
+  freerun_tokens_k: 32,
+  freerun_cost_low: 0.50,
+  freerun_cost_high: 1.50,
+  known_total: 30.0,
+  known_agents: "opt001–opt009",
+};
+
+// ─── State ────────────────────────────────────────────────────────────────────
+let swarmState = null;
+let gwStatus = null;
+let countdown = 10;
+let timerInterval = null;
+
+// ─── Utilities ────────────────────────────────────────────────────────────────
+function timeAgo(epochSeconds) {
+  if (!epochSeconds) return '—';
+  const diff = Date.now() / 1000 - epochSeconds;
+  if (diff < 60)   return `${Math.round(diff)}s ago`;
+  if (diff < 3600) return `${Math.round(diff/60)}m ago`;
+  if (diff < 86400) return `${Math.round(diff/3600)}h ago`;
+  return `${Math.round(diff/86400)}d ago`;
+}
+
+function fmt(v, decimals=2) {
+  if (v === null || v === undefined) return '<span class="text-dim">—</span>';
+  return v.toFixed(decimals);
+}
+
+function fmtMs(v) {
+  if (v === null || v === undefined) return '<span class="text-dim">—</span>';
+  return `<span class="mono">${v.toFixed(3)}</span>`;
+}
+
+function speedupColor(s) {
+  if (!s) return 'text-dim';
+  if (s >= 2.0) return 'text-green';
+  if (s >= 1.0) return 'text-blue';
+  if (s >= 0.5) return 'text-yellow';
+  return 'text-red';
+}
+
+function statusClass(s) {
+  const map = {merged:'merged', awaiting_approval:'awaiting_approval',
+               running:'running', failed:'failed', proposal:'proposal',
+               superseded:'text-dim'};
+  return map[s] || '';
+}
+
+function statusLabel(s) {
+  const map = {merged:'MERGED', awaiting_approval:'AWAITING REVIEW',
+               running:'RUNNING', failed:'FAILED', proposal:'PROPOSAL',
+               superseded:'SUPERSEDED'};
+  return map[s] || s.toUpperCase();
+}
+
+// ─── Fetch helpers ────────────────────────────────────────────────────────────
+async function fetchJSON(url, timeout=5000) {
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), timeout);
+  try {
+    const res = await fetch(url, {signal: ctrl.signal});
+    clearTimeout(tid);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch(e) {
+    clearTimeout(tid);
+    throw e;
+  }
+}
+
+// ─── Data load ────────────────────────────────────────────────────────────────
+async function loadData() {
+  const errors = [];
+
+  // 1. Gateway health
+  try {
+    const h = await fetchJSON('http://localhost:8080/health');
+    document.getElementById('stat-gateway').innerHTML = '<span class="pill ok"><span class="pill-dot"></span>Online</span>';
+    document.getElementById('stat-gateway-sub').textContent = 'gateway responding';
+    const eulerOk = h.euler_connected;
+    if (eulerOk) {
+      document.getElementById('stat-euler').innerHTML = '<span class="pill ok"><span class="pill-dot"></span>Connected</span>';
+      document.getElementById('stat-euler-sub').textContent = 'SSH ControlMaster alive';
+    } else {
+      document.getElementById('stat-euler').innerHTML = '<span class="pill err"><span class="pill-dot"></span>Disconnected</span>';
+      document.getElementById('stat-euler-sub').textContent = h.message || 'run: ssh euler';
+    }
+  } catch(e) {
+    document.getElementById('stat-gateway').innerHTML = '<span class="pill err"><span class="pill-dot"></span>Offline</span>';
+    document.getElementById('stat-gateway-sub').textContent = 'localhost:8080 unreachable';
+    document.getElementById('stat-euler').innerHTML = '<span class="pill warn"><span class="pill-dot"></span>Unknown</span>';
+    document.getElementById('stat-euler-sub').textContent = 'gateway down';
+    errors.push(`Gateway unreachable: ${e.message}`);
+  }
+
+  // 2. Gateway status (slot info)
+  try {
+    const s = await fetchJSON('http://localhost:8080/status');
+    gwStatus = s;
+    document.getElementById('stat-slots').textContent = s.slots_free;
+    document.getElementById('stat-slots-sub').textContent = `${s.active_jobs} active of ${s.max_concurrent} max`;
+  } catch(e) {
+    document.getElementById('stat-slots').textContent = '?';
+    document.getElementById('stat-slots-sub').textContent = 'unavailable';
+  }
+
+  // 3. Swarm state
+  try {
+    const s = await fetchJSON('http://localhost:8080/swarm/state');
+    swarmState = s;
+  } catch(e) {
+    // Fall back to hardcoded state for display when gateway doesn't have endpoint yet
+    swarmState = null;
+    errors.push(`/swarm/state unavailable (add gateway endpoint): ${e.message}`);
+  }
+
+  // 4. Show error banner if needed
+  const banner = document.getElementById('error-banner');
+  if (errors.length > 0) {
+    banner.style.display = 'block';
+    banner.textContent = errors.join(' | ');
+  } else {
+    banner.style.display = 'none';
+  }
+
+  renderAll();
+}
+
+// ─── Render all panels ────────────────────────────────────────────────────────
+function renderAll() {
+  renderAgents();
+  renderPerfTable();
+  renderEfficiency();
+  renderCosts();
+
+  // Top stats
+  const best = ITERATIONS.filter(i => i.speedup !== null).sort((a,b) => b.speedup - a.speedup)[0];
+  if (best) {
+    const sc = speedupColor(best.speedup);
+    document.getElementById('stat-speedup').innerHTML = `<span class="${sc}">${best.speedup.toFixed(2)}×</span>`;
+    document.getElementById('stat-speedup-sub').textContent = `${best.id} vs CPU ${best.cpu_ms}ms`;
+  }
+
+  const now = new Date();
+  document.getElementById('stat-updated').textContent = now.toLocaleTimeString();
+  document.getElementById('footer').textContent =
+    `last updated: ${now.toLocaleString()} · auto-refresh every 10s · gateway: http://localhost:8080`;
+}
+
+// ─── Agents panel ─────────────────────────────────────────────────────────────
+function renderAgents() {
+  const grid = document.getElementById('agent-grid');
+  const badge = document.getElementById('agent-count-badge');
+  const badgeText = document.getElementById('agent-count-text');
+
+  // Use live swarm state if available, else show static placeholder data
+  let agents = [];
+  if (swarmState && swarmState.agents) {
+    agents = Object.values(swarmState.agents).sort((a, b) => {
+      // Sort: running first, then awaiting, then merged, then others
+      const order = {running:0, awaiting_approval:1, proposal:2, merged:3, failed:4};
+      return (order[a.status] ?? 5) - (order[b.status] ?? 5);
+    });
+  }
+
+  // Count by status
+  const statusCounts = {};
+  agents.forEach(a => { statusCounts[a.status] = (statusCounts[a.status]||0)+1; });
+  const active = (statusCounts.running||0) + (statusCounts.awaiting_approval||0) + (statusCounts.proposal||0);
+  const merged = statusCounts.merged || 0;
+
+  document.getElementById('stat-agents').textContent = agents.length;
+  document.getElementById('stat-agents-sub').textContent =
+    `${merged} merged · ${active} active`;
+
+  if (active > 0) {
+    badge.className = 'pill info';
+    badgeText.textContent = `${active} active`;
+  } else if (agents.length > 0) {
+    badge.className = 'pill ok';
+    badgeText.textContent = `${merged} merged`;
+  } else {
+    badge.className = 'pill warn';
+    badgeText.textContent = 'no state loaded';
+  }
+
+  if (agents.length === 0) {
+    grid.innerHTML = `<div class="agent-card" style="opacity:0.5;grid-column:1/-1;text-align:center;padding:32px;">
+      <div style="color:var(--text-muted);font-size:13px;">No agent state available — add <code style="font-family:var(--font-mono);background:var(--surface2);padding:2px 6px;border-radius:3px;">/swarm/state</code> gateway endpoint</div>
+    </div>`;
+    return;
+  }
+
+  grid.innerHTML = agents.map(a => {
+    // Find matching perf data
+    const perf = ITERATIONS.find(i => i.agent === a.agent_id && i.attempt === a.attempt);
+    const statusCls = statusClass(a.status);
+
+    let perfSnippet = '';
+    if (perf && perf.speedup !== null) {
+      const sc = speedupColor(perf.speedup);
+      perfSnippet = `
+        <div class="agent-meta-row" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border)">
+          <span class="meta-key">CUDA</span>
+          <span class="meta-val">${perf.cuda_ms.toFixed(3)} ms/step</span>
+        </div>
+        <div class="agent-meta-row">
+          <span class="meta-key">Speedup</span>
+          <span class="meta-val ${sc} ">${perf.speedup.toFixed(2)}×</span>
+        </div>`;
+    }
+
+    return `<div class="agent-card ${statusCls}">
+      <div class="agent-header">
+        <div>
+          <div class="agent-id">${a.agent_id}</div>
+          <div class="agent-attempt">attempt #${a.attempt}</div>
+        </div>
+        <span class="agent-status status-${a.status}">${statusLabel(a.status)}</span>
+      </div>
+      <div class="agent-meta">
+        <div class="agent-meta-row">
+          <span class="meta-key">Phase</span>
+          <span class="phase-chip">${a.phase}</span>
+        </div>
+        <div class="agent-meta-row">
+          <span class="meta-key">Spawned</span>
+          <span class="meta-val">${timeAgo(a.spawned_at)}</span>
+        </div>
+        ${perf ? `<div class="agent-meta-row">
+          <span class="meta-key">Gate 2</span>
+          <span class="meta-val ${perf.gate2 ? 'text-green' : (perf.gate2===null?'text-dim':'text-red')}">
+            ${perf.gate2 === true ? '✓ PASS' : perf.gate2 === false ? '✗ FAIL' : '—'}
+          </span>
+        </div>` : ''}
+        ${perfSnippet}
+      </div>
+    </div>`;
+  }).join('');
+}
+
+// ─── Performance table ────────────────────────────────────────────────────────
+function renderPerfTable() {
+  const tbody = document.getElementById('perf-tbody');
+
+  tbody.innerHTML = ITERATIONS.map(it => {
+    const sc = speedupColor(it.speedup);
+    const barPct = it.speedup ? Math.min(it.speedup / 5 * 100, 100) : 0;
+    const barClass = it.speedup >= 1 ? '' : (it.speedup >= 0.5 ? 'near' : 'under');
+
+    // Build timing strip
+    let strip = '';
+    if (it.timing && it.cuda_ms) {
+      const total = it.cuda_ms;
+      const segs = [];
+      if (it.timing.h2d)      segs.push({cls:'seg-h2d',      v:it.timing.h2d,      lbl:'H→D'});
+      if (it.timing.volt)     segs.push({cls:'seg-volt',     v:it.timing.volt,     lbl:'V'});
+      if (it.timing.curr)     segs.push({cls:'seg-curr',     v:it.timing.curr,     lbl:'I'});
+      if (it.timing.d2h)      segs.push({cls:'seg-d2h',      v:it.timing.d2h,      lbl:'D→H'});
+      if (it.timing.overhead) segs.push({cls:'seg-overhead', v:it.timing.overhead, lbl:'OVH'});
+      const sumSegs = segs.reduce((a,s) => a+s.v, 0);
+      const remainder = total - sumSegs;
+      if (remainder > 0.01) segs.push({cls:'seg-overhead', v:remainder, lbl:''});
+      strip = `<div class="timing-strip" title="Total ${it.cuda_ms.toFixed(3)}ms">` +
+        segs.map(s => {
+          const pct = (s.v / total * 100).toFixed(1);
+          return `<div class="timing-seg ${s.cls}" style="flex:${s.v}" title="${s.lbl}: ${s.v.toFixed(3)}ms (${pct}%)">${pct>15?s.lbl:''}</div>`;
+        }).join('') + '</div>';
+    }
+
+    // H2D / kernel / D2H summary cells
+    const h2d = it.timing ? (it.timing.h2d !== undefined ? it.timing.h2d : null) : null;
+    const kernelMs = it.timing ? ((it.timing.volt||0) + (it.timing.curr||0)) : null;
+    const d2h = it.timing ? (it.timing.d2h !== undefined ? it.timing.d2h : null) : null;
+
+    const statBadge = {merged:'status-merged', superseded:'text-dim', failed:'status-failed'}[it.status] || 'text-muted';
+
+    return `<tr title="${it.approach}">
+      <td class="mono" style="white-space:nowrap">${it.id}</td>
+      <td style="max-width:240px;color:var(--text-muted);font-size:11.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
+          title="${it.approach}">${it.approach}</td>
+      <td class="right mono">${it.cuda_ms !== null ? it.cuda_ms.toFixed(3) : '<span class="text-dim">—</span>'}</td>
+      <td class="right mono">${it.cpu_ms  !== null ? it.cpu_ms.toFixed(3)  : '<span class="text-dim">—</span>'}</td>
+      <td style="min-width:120px">
+        ${it.speedup !== null ? `
+        <div class="speedup-bar-wrap">
+          <div class="speedup-bar ${barClass}" style="width:${barPct.toFixed(1)}px;max-width:80px"></div>
+          <span class="mono ${sc}">${it.speedup.toFixed(2)}×</span>
+        </div>` : '<span class="text-dim">—</span>'}
+      </td>
+      <td>${h2d !== null ? `<span class="mono text-blue" style="font-size:11px">${h2d.toFixed(3)}</span>` : '<span class="text-dim">—</span>'}</td>
+      <td>${kernelMs !== null ? `<span class="mono text-green" style="font-size:11px">${kernelMs.toFixed(3)}</span>` : '<span class="text-dim">—</span>'}</td>
+      <td>${d2h !== null ? (d2h > 0 ? `<span class="mono text-red" style="font-size:11px">${d2h.toFixed(3)}</span>` : `<span class="mono text-green" style="font-size:11px">0.000</span>`) : '<span class="text-dim">—</span>'}</td>
+      <td class="center">${it.gate2 === true ? '<span class="text-green">✓</span>' : it.gate2 === false ? '<span class="text-red">✗</span>' : '<span class="text-dim">—</span>'}</td>
+      <td><span class="agent-status ${statBadge}">${statusLabel(it.status)}</span></td>
+    </tr>
+    ${strip ? `<tr style="background:var(--surface) !important">
+      <td colspan="10" style="padding:0 14px 8px;border-bottom:1px solid var(--border)">${strip}</td>
+    </tr>` : ''}`;
+  }).join('');
+}
+
+// ─── Kernel efficiency metrics (best merged iteration) ────────────────────────
+function renderEfficiency() {
+  const grid = document.getElementById('efficiency-grid');
+
+  // Best result by speedup
+  const best = ITERATIONS.filter(i => i.speedup !== null && i.timing)
+    .sort((a,b) => b.speedup - a.speedup)[0];
+
+  if (!best) { grid.innerHTML = '<div class="text-muted">No data</div>'; return; }
+
+  const total = best.cuda_ms;
+  const kernelMs  = (best.timing.volt || 0) + (best.timing.curr || 0);
+  const pcieMs    = (best.timing.h2d  || 0) + (best.timing.d2h  || 0);
+  const overheadMs = total - kernelMs - pcieMs;
+  const kernelPct  = (kernelMs  / total * 100);
+  const pciePct    = (pcieMs    / total * 100);
+  const overPct    = (overheadMs / total * 100);
+
+  // Theoretical max: if we eliminate all PCIe, what speedup?
+  const theoreticalCudaMs = kernelMs + (overheadMs < 0 ? 0 : overheadMs);
+  const theoCpuMs = best.cpu_ms;
+  const theoSpeedup = theoCpuMs / theoreticalCudaMs;
+
+  // CPU ms/step for reference
+  const cpuMs = best.cpu_ms;
+
+  grid.innerHTML = `
+    <div class="metric-card">
+      <div class="metric-title">Best Speedup (${best.id})</div>
+      <div class="metric-big text-green">${best.speedup.toFixed(2)}×</div>
+      <div class="metric-desc">GPU ${best.cuda_ms.toFixed(3)} ms vs CPU ${cpuMs.toFixed(3)} ms per step · 100³ grid</div>
+      <div class="progress-wrap"><div class="progress-fill kernel" style="width:${Math.min(best.speedup/5*100,100).toFixed(1)}%"></div></div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-title">Kernel Efficiency</div>
+      <div class="metric-big" style="color:var(--blue)">${kernelPct.toFixed(0)}%</div>
+      <div class="metric-desc">${kernelMs.toFixed(3)} ms kernels of ${total.toFixed(3)} ms total · volt+curr combined</div>
+      <div class="progress-wrap"><div class="progress-fill kernel" style="width:${kernelPct.toFixed(1)}%"></div></div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-title">PCIe Overhead</div>
+      <div class="metric-big" style="color:${pciePct > 30 ? 'var(--red)' : pciePct > 15 ? 'var(--yellow)' : 'var(--green)'}">${pciePct.toFixed(0)}%</div>
+      <div class="metric-desc">${pcieMs.toFixed(3)} ms H→D + D→H per step · lower is better</div>
+      <div class="progress-wrap"><div class="progress-fill pcie" style="width:${pciePct.toFixed(1)}%"></div></div>
+    </div>
+    <div class="metric-card">
+      <div class="metric-title">Theoretical Ceiling</div>
+      <div class="metric-big text-purple">${theoSpeedup.toFixed(1)}×</div>
+      <div class="metric-desc">If PCIe eliminated: ${theoreticalCudaMs.toFixed(3)} ms/step → ${theoSpeedup.toFixed(1)}× speedup</div>
+      <div class="progress-wrap"><div class="progress-fill kernel" style="width:${Math.min(theoSpeedup/5*100,100).toFixed(1)}%;background:var(--purple)"></div></div>
+    </div>
+  `;
+}
+
+// ─── Token cost tracker ───────────────────────────────────────────────────────
+function renderCosts() {
+  const section = document.getElementById('cost-section');
+
+  const mergedCount = ITERATIONS.filter(i => i.status === 'merged').length;
+  const totalCount  = ITERATIONS.length;
+
+  // Estimate: each agent does 1 proposal + 1 freerun
+  const estProposalCost = totalCount * COSTS.proposal_cost;
+  const estFreerunLow   = mergedCount * COSTS.freerun_cost_low;
+  const estFreerunHigh  = mergedCount * COSTS.freerun_cost_high;
+  const estTotalLow  = estProposalCost + estFreerunLow;
+  const estTotalHigh = estProposalCost + estFreerunHigh;
+
+  // Per-iteration est column for perf table ref
+  const perIterLow  = estTotalLow  / Math.max(mergedCount,1);
+  const perIterHigh = estTotalHigh / Math.max(mergedCount,1);
+
+  section.innerHTML = `
+    <div class="cost-breakdown">
+      <div class="cost-title">Known Spend</div>
+      <div class="cost-row">
+        <span class="cost-label">Iterations (opt001–opt009)</span>
+        <span class="cost-amt" style="color:var(--text-muted)">—</span>
+      </div>
+      <div class="cost-row">
+        <span class="cost-label">Total confirmed</span>
+        <span class="cost-amt text-orange">~$${COSTS.known_total.toFixed(2)}</span>
+      </div>
+      <div class="cost-row">
+        <span class="cost-label">Agents run</span>
+        <span class="cost-amt mono">${totalCount}</span>
+      </div>
+      <div class="cost-row">
+        <span class="cost-label">Avg cost/agent</span>
+        <span class="cost-amt mono">~$${(COSTS.known_total / totalCount).toFixed(2)}</span>
+      </div>
+      <div class="cost-total">
+        <span class="cost-total-label">Total (confirmed)</span>
+        <span class="cost-total-amt">$${COSTS.known_total.toFixed(2)}</span>
+      </div>
+    </div>
+    <div class="cost-breakdown">
+      <div class="cost-title">Per-Phase Rates</div>
+      <div class="cost-row">
+        <span class="cost-label">Proposal phase</span>
+        <span class="cost-amt mono">~$${COSTS.proposal_cost.toFixed(2)}</span>
+      </div>
+      <div class="cost-row">
+        <span class="cost-label">Freerun (low est.)</span>
+        <span class="cost-amt mono">~$${COSTS.freerun_cost_low.toFixed(2)}</span>
+      </div>
+      <div class="cost-row">
+        <span class="cost-label">Freerun (high est.)</span>
+        <span class="cost-amt mono">~$${COSTS.freerun_cost_high.toFixed(2)}</span>
+      </div>
+      <div class="cost-row">
+        <span class="cost-label">Input rate</span>
+        <span class="cost-amt mono">$3 / 1M tok</span>
+      </div>
+      <div class="cost-row">
+        <span class="cost-label">Output rate</span>
+        <span class="cost-amt mono">$15 / 1M tok</span>
+      </div>
+      <div class="cost-total">
+        <span class="cost-total-label">Est. range (${mergedCount} merged)</span>
+        <span class="cost-total-amt">$${estTotalLow.toFixed(2)}–$${estTotalHigh.toFixed(2)}</span>
+      </div>
+    </div>
+  `;
+}
+
+// ─── Refresh loop ─────────────────────────────────────────────────────────────
+function startTimer() {
+  countdown = 10;
+  if (timerInterval) clearInterval(timerInterval);
+  timerInterval = setInterval(() => {
+    countdown--;
+    document.getElementById('refresh-timer').textContent =
+      countdown > 0 ? `refreshing in ${countdown}s` : 'refreshing…';
+    if (countdown <= 0) {
+      clearInterval(timerInterval);
+      refresh();
+    }
+  }, 1000);
+}
+
+async function refresh() {
+  const icon = document.getElementById('refresh-icon');
+  icon.classList.add('spinning');
+  document.getElementById('refresh-timer').textContent = 'refreshing…';
+  try {
+    await loadData();
+  } catch(e) {
+    console.error('refresh failed:', e);
+  } finally {
+    icon.classList.remove('spinning');
+    startTimer();
+  }
+}
+
+// ─── Boot ─────────────────────────────────────────────────────────────────────
+refresh();
+</script>
+</body>
+</html>

@@ -1,0 +1,159 @@
+This patch applies to a local checkout of openEMS-Project/openEMS at HEAD (2025).
+Apply from the openEMS root directory:
+
+    cd ~/repos/openEMS-Project/openEMS
+    patch -p1 < ~/repos/repo759_public/FinalProject/openems_cuda/CMakeLists.patch
+
+Then copy the CUDA engine source into the FDTD subdirectory:
+
+    cp ~/repos/repo759_public/FinalProject/openems_cuda/engine_cuda.h  FDTD/
+    cp ~/repos/repo759_public/FinalProject/openems_cuda/engine_cuda.cu FDTD/
+
+Then rebuild:
+
+    cd ~/repos/openEMS-Project
+    ./update_openEMS.sh ~/opt/openEMS --python
+
+On Euler, the Slurm job (submit.slurm.tmpl) uses native modules (module load nvidia/cuda/12.5.0 cmake/4.1.2).
+The openEMS-Project clone lives at ~/repos/openEMS-Project (NFS home dir).
+Agents upload only engine_cuda.cu via the gateway; the patch is applied once by euler_setup.sh.
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1,6 +1,12 @@
+ cmake_minimum_required(VERSION 3.10)
+ project(openEMS)
+
++# ── CUDA support (optional but expected — needed for Engine_CUDA) ─────────────
++include(CheckLanguage)
++check_language(CUDA)
++if(CMAKE_CUDA_COMPILER)
++    enable_language(CUDA)
++    set(CMAKE_CUDA_STANDARD 17)
++    set(CMAKE_CUDA_STANDARD_REQUIRED ON)
++    # Allow relocatable device code so .cu can link against the host library
++    set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --relocatable-device-code=true")
++    message(STATUS "CUDA compiler found: ${CMAKE_CUDA_COMPILER}")
++    message(STATUS "CUDA toolkit version: ${CMAKE_CUDA_COMPILER_VERSION}")
++else()
++    message(WARNING "No CUDA compiler found — Engine_CUDA will not be built")
++endif()
++
+ #
+ # find and check packages
+ #
+@@ -50,6 +63,14 @@ TARGET_LINK_LIBRARIES( openEMS CSXCAD fparser TinyXML ${HDF5_LIBRARIES}
+                       ${Boost_LIBRARIES} ${VTK_LIBRARIES}
+ )
+
++# Link CUDA runtime library if CUDA was found
++if(CMAKE_CUDA_COMPILER)
++    TARGET_LINK_LIBRARIES( openEMS CUDA::cudart )
++    # Suppress false-positive "device functions require --rdc=true" warnings
++    set_target_properties( openEMS PROPERTIES
++        CUDA_SEPARABLE_COMPILATION ON
++    )
++endif()
++
+ INSTALL(TARGETS openEMS DESTINATION lib)
+ INSTALL(FILES openems.h DESTINATION include/openEMS)
+
+--- a/FDTD/CMakeLists.txt
++++ b/FDTD/CMakeLists.txt
+@@ -1,6 +1,14 @@
++# Collect CUDA sources if CUDA compiler is available
++if(CMAKE_CUDA_COMPILER)
++    set(CUDA_ENGINE_SOURCES
++        ${CMAKE_CURRENT_SOURCE_DIR}/engine_cuda.cu
++    )
++    message(STATUS "Building Engine_CUDA from ${CMAKE_CURRENT_SOURCE_DIR}/engine_cuda.cu")
++else()
++    set(CUDA_ENGINE_SOURCES "")
++endif()
++
+ set(SOURCES
+  ${SOURCES}
+  ${MPI_SOURCES}
++ ${CUDA_ENGINE_SOURCES}
+  ${CMAKE_CURRENT_SOURCE_DIR}/engine.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/operator.cpp
+  ${CMAKE_CURRENT_SOURCE_DIR}/engine_multithread.cpp
+
+--- a/openems.h
++++ b/openems.h
+@@ -160,9 +160,9 @@ protected:
+ 	bool m_Abort;
+
+ #ifdef MPI_SUPPORT
+-	enum EngineType {EngineType_Basic, EngineType_SSE, EngineType_SSE_Compressed, EngineType_Multithreaded, EngineType_MPI};
++	enum EngineType {EngineType_Basic, EngineType_SSE, EngineType_SSE_Compressed, EngineType_Multithreaded, EngineType_CUDA, EngineType_MPI};
+ #else
+-	enum EngineType {EngineType_Basic, EngineType_SSE, EngineType_SSE_Compressed, EngineType_Multithreaded};
++	enum EngineType {EngineType_Basic, EngineType_SSE, EngineType_SSE_Compressed, EngineType_Multithreaded, EngineType_CUDA};
+ #endif
+ 	EngineType m_engine;
+ 	unsigned int m_engine_numThreads;
+
+--- a/FDTD/operator.h
++++ b/FDTD/operator.h
+@@ -55,6 +55,7 @@ public:
+
+ 	virtual Engine* CreateEngine();
+ 	virtual Engine* GetEngine() const {return m_Engine;}
++	virtual void SetEngine(Engine* e) {m_Engine = e;}
+
+ 	virtual bool SetGeometryCSX(ContinuousStructure* geo);
+
+--- a/openems.cpp
++++ b/openems.cpp
+@@ -24,6 +24,7 @@
+ #include "FDTD/operator_cylinder.h"
+ #include "FDTD/operator_cylindermultigrid.h"
+ #include "FDTD/engine_multithread.h"
++#include "FDTD/engine_cuda.h"
+ #include "FDTD/operator_multithread.h"
+ #include "FDTD/extensions/operator_ext_excitation.h"
+ #include "FDTD/extensions/operator_ext_tfsf.h"
+@@ -259,6 +260,11 @@ openEMS::optionDesc()
+ 						cout << "openEMS - enabled multithreading" << endl;
+ 						m_engine = EngineType_Multithreaded;
+ 					}
++					else if (val == "cuda")
++					{
++						cout << "openEMS - enabled CUDA engine" << endl;
++						m_engine = EngineType_CUDA;
++					}
+ 				}
+ 			),
+ 		    "Choose engine type \n\n"
+@@ -754,6 +760,11 @@ bool openEMS::SetupOperator()
+ 	{
+ 		FDTD_Op = Operator_Multithread::New(m_engine_numThreads);
+ 	}
++	else if (m_engine == EngineType_CUDA)
++	{
++		// CUDA engine reuses Multithread operator for coefficient arrays
++		FDTD_Op = Operator_Multithread::New(m_engine_numThreads);
++	}
+ 	else
+ 	{
+ 		FDTD_Op = Operator::New();
+@@ -1315,7 +1326,17 @@ int openEMS::SetupFDTD()
+ 	}
+
+ 	//create FDTD engine
+-	FDTD_Eng = FDTD_Op->CreateEngine();
++	if (m_engine == EngineType_CUDA) {
++		Operator_Multithread* op_mt = dynamic_cast<Operator_Multithread*>(FDTD_Op);
++		if (op_mt) {
++			FDTD_Eng = Engine_CUDA::New(op_mt);
++			FDTD_Op->SetEngine(FDTD_Eng);  // register with operator (needed by Engine_Interface_FDTD)
++		} else {
++			FDTD_Eng = FDTD_Op->CreateEngine();
++		}
++	} else {
++		FDTD_Eng = FDTD_Op->CreateEngine();
++	}
+
+ 	if (Op_Ext_SSD)
+ 	{

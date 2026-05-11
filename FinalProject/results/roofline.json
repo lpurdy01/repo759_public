@@ -1,0 +1,162 @@
+{
+  "_doc": "Roofline model analysis for the CUDA FDTD Yee solver on RTX 4000 Ada. Combines hardware specs (hardware_specs.json) with per-iteration measured performance from iterations.json. Kernel bandwidth estimates marked as ESTIMATED until ncu profiling is run.",
+
+  "hardware": {
+    "gpu": "NVIDIA RTX 4000 Ada Generation",
+    "peak_fp32_gflops": 26700,
+    "device_dram_bandwidth_gbps": 360.0,
+    "pcie4_x16_bandwidth_gbps": 32.0,
+    "ridge_point_fp32_flop_per_byte": 74.2
+  },
+
+  "yee_stencil_analysis": {
+    "_doc": "Arithmetic intensity of the FDTD Yee stencil for one field update (volt or curr), one component.",
+    "update_equation": "Ez(i) = vv_z(i)*Ez(i) + vi_z(i)*(Hy(i)-Hy(i-1) - Hx(i)+Hx(i-1,j))",
+    "reads_per_cell_no_reuse": {
+      "volt_n": 1,
+      "vv_n": 1,
+      "vi_n": 1,
+      "curr_stencil_reads": 4,
+      "_note": "4 curr reads for the 2-point curl in 2 directions (e.g. Hy(i), Hy(i-dx), Hx(j), Hx(j-dy))",
+      "total_floats": 7,
+      "total_bytes": 28
+    },
+    "writes_per_cell": {
+      "volt_n": 1,
+      "total_bytes": 4
+    },
+    "total_bytes_per_cell_no_reuse": 32,
+    "flops_per_cell": 5,
+    "_flops_note": "2 multiplies + 2 subtractions + 1 addition (per component). Conservative estimate.",
+
+    "arithmetic_intensity_no_reuse_flop_per_byte": 0.156,
+    "_ai_no_reuse": "5 FLOP / 32 bytes = 0.156",
+
+    "arithmetic_intensity_with_l2_reuse_flop_per_byte": 0.25,
+    "_ai_reuse": "Estimated 1.5-2x reuse factor along z-pencil (coalesced access pattern). Requires ncu dram__bytes to confirm.",
+
+    "all_3_components_per_kernel": {
+      "total_bytes_per_cell": 96,
+      "_note": "3 components × 32 bytes = 96 bytes. Excludes operator array reuse (vv,vi repeated across steps — cached in L2).",
+      "total_flops_per_cell": 15,
+      "ai_no_reuse": 0.156,
+      "data_per_step_100cube_MB": 192,
+      "_data_note": "2 kernels (volt+curr) × 3 components × 32 bytes × 1M cells ÷ 1e6 = 192 MB (no reuse). Actual device DRAM traffic lower due to L2 caching."
+    },
+
+    "bottleneck_classification": "memory-bound",
+    "_classification_note": "AI (0.16-0.25) << ridge point (74.2). Yee stencil is deeply memory-bandwidth limited — compute throughput is irrelevant. Improving FP32 TFLOPS does nothing; need to reduce memory traffic (shared memory tiling, managed memory prefetch, cache-friendly access)."
+  },
+
+  "per_iteration_analysis": {
+    "_doc": "Performance analysis for each merged iteration. 100^3 grid, 1000 steps. FLOPs estimated from stencil analysis above (may update with ncu). Bytes transferred are FROM measured CUDA event timings.",
+
+    "opt001_1": {
+      "cuda_ms_per_step": 48.7,
+      "cpu_ms_per_step": 4.3,
+      "speedup": 0.089,
+      "bottleneck": "PCIe — full field copy every step, 7 cudaStreamSynchronize calls per step",
+      "pcie_traffic_per_step_MB": 72,
+      "_pcie_note": "72MB/step = 6 arrays × 4MB × 3 uploads (volt before volt, volt+curr before curr, volt+curr download after each). Measured from timing ratio.",
+      "effective_pcie_gbps": 1.48,
+      "_pcie_effective": "72 MB / 48.7 ms = 1.48 GB/s effective (4.6% of 32 GB/s PCIe theoretical) — dominated by sync overhead, not bandwidth",
+      "device_kernel_ms": null,
+      "device_kernel_gbps": null,
+      "estimated_flops_per_step_MFLOP": 30,
+      "achieved_gflops": 0.62,
+      "_achieved": "30 MFLOP / 48.7 ms",
+      "roofline_ceiling": "PCIe transfer latency (not bandwidth-limited, overhead-limited)",
+      "distance_from_device_dram_ceiling_x": null
+    },
+
+    "opt003_1": {
+      "cuda_ms_per_step": 5.236,
+      "cpu_ms_per_step": 4.475,
+      "speedup": 0.855,
+      "bottleneck": "PCIe bandwidth + m_type bug fixed",
+      "pcie_h2d_ms": 1.404,
+      "pcie_d2h_ms": 1.426,
+      "volt_kernel_ms": 0.450,
+      "curr_kernel_ms": 0.451,
+      "pcie_traffic_per_step_MB": 36,
+      "_pcie_note": "Measured: 12MB H→D (volt) @ 1.404ms = 8.5 GB/s + 24MB D→H (volt+curr) @ 1.426ms = 16.8 GB/s. Lower than PCIe theoretical due to sync overhead.",
+      "effective_pcie_gbps": 6.9,
+      "_pcie_effective": "36 MB / 5.236 ms overall wall time — PCIe ~2.83ms of 5.24ms = 54% of wall time",
+      "device_kernel_ms": 0.901,
+      "device_kernel_gbps": 146,
+      "_kernel_gbps": "ESTIMATED: ~132 MB device traffic / 0.901 ms ≈ 146 GB/s (41% of 360 GB/s peak). Needs ncu.",
+      "estimated_flops_per_step_MFLOP": 30,
+      "achieved_gflops": 5.73,
+      "roofline_ceiling": "PCIe bandwidth (54% of wall time is PCIe)"
+    },
+
+    "opt004_1": {
+      "cuda_ms_per_step": 3.506,
+      "cpu_ms_per_step": 4.356,
+      "speedup": 1.24,
+      "bottleneck": "D→H download forced by cavity probe extensions (0.636 ms/step), then device DRAM kernel efficiency",
+      "pcie_h2d_ms": 0.468,
+      "pcie_d2h_ms": 0.636,
+      "volt_kernel_ms": 0.485,
+      "curr_kernel_ms": 0.458,
+      "pcie_traffic_per_step_MB": 24,
+      "_pcie_note": "H→D: 12MB @ 0.468ms = 25.6 GB/s (80% of PCIe). D→H: 12MB @ 0.636ms = 18.9 GB/s (59% of PCIe).",
+      "effective_h2d_gbps": 25.6,
+      "effective_d2h_gbps": 18.9,
+      "device_kernel_ms": 0.943,
+      "device_kernel_gbps": 140,
+      "_kernel_gbps": "ESTIMATED: ~132 MB device traffic / 0.943 ms ≈ 140 GB/s (39% of 360 GB/s peak). Needs ncu to confirm actual DRAM traffic.",
+      "estimated_flops_per_step_MFLOP": 30,
+      "achieved_gflops": 8.55,
+      "roofline_ceiling": "Device DRAM bandwidth (PCIe no longer dominant). Kernels at ~39% of device BW peak.",
+      "bandwidth_efficiency_pct": 39,
+      "headroom_to_device_ceiling_x": 2.57,
+      "_headroom": "140 GB/s measured vs 360 GB/s peak = 2.57× room to improve kernel memory efficiency (shared memory tiling, better access patterns)"
+    }
+  },
+
+  "theoretical_ceilings_100cube": {
+    "_doc": "What is the best possible performance at 100^3 for each memory hierarchy?",
+
+    "algorithm_min_memory_MB": 96,
+    "_algo_min": "Lower bound: 6 field arrays × 4MB (read once each per kernel pass, write once). Actual is higher due to neighbor reads, but L2 can cache some. ~96 MB is the absolute lower bound.",
+
+    "device_dram_ceiling_ms_per_step": 0.267,
+    "_dram_ceiling": "96 MB (algorithm minimum) / 360 GB/s = 0.267 ms. Actual kernel ceiling ~0.367 ms (using 132 MB estimate). This is the ultimate GPU performance ceiling at 100^3.",
+
+    "pcie_ceiling_ms_per_step": 3.0,
+    "_pcie_ceiling": "Minimum PCIe transfer needed: probe extensions require ~few KB/step if moved to GPU. Current 12 MB H→D at 32 GB/s = 0.375 ms unavoidable PCIe. With managed memory + NVLink, this approaches 0.",
+
+    "compute_ceiling_ms_per_step": 0.0011,
+    "_compute_ceiling": "30 MFLOP / 26,700 GFLOPS = 0.0011 ms — compute is never the bottleneck for this stencil",
+
+    "current_vs_ceiling": {
+      "opt004_kernel_only_ms": 0.943,
+      "device_dram_ceiling_ms": 0.367,
+      "room_for_kernel_improvement_x": 2.57,
+      "note": "Even if PCIe is fully eliminated (managed memory + no probes), the kernel itself needs 2.57× improvement to hit the device DRAM ceiling. Shared memory tiling is needed."
+    },
+
+    "managed_memory_target_ms_per_step": 1.5,
+    "_target_note": "opt005 goal: eliminate PCIe H2D/D2H overhead (save 1.1ms/step). Predicted: ~0.943ms kernel + ~0.5ms prefetch advisory = ~1.5ms. Speedup vs CPU: ~2.9×."
+  },
+
+  "ncu_gap": {
+    "_doc": "Values marked ESTIMATED above require ncu profiling to confirm. See scripts/profile_ncu.slurm.tmpl for how to collect this data.",
+    "missing_measurements": [
+      "dram_throughput_pct (actual device DRAM utilization %)",
+      "sm_throughput_pct (actual compute utilization %)",
+      "l1/l2 hit rate (confirms L2 cache reuse of neighbor reads)",
+      "warp_occupancy_pct (current 8x8x8 block = 512 threads — may have low occupancy)",
+      "actual dram__bytes_read/write per kernel invocation",
+      "arithmetic_intensity_measured"
+    ],
+    "expected_findings": {
+      "dram_throughput_pct": "~35-45%",
+      "sm_throughput_pct": "<10%  (stencil is pure memory-bound)",
+      "l2_hit_rate": "~30-50% (neighbor z-reads partially cached by coalesced warp access)",
+      "warp_occupancy": "~50-70% (512 threads/block is reasonable for Ada)"
+    },
+    "action": "Run scripts/profile_ncu.slurm.tmpl on Euler after opt004 is baseline; add ncu metrics to iterations.json for each future agent."
+  }
+}

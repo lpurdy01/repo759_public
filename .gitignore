@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+*.out
+*.err
+*.log
+*.db
+.env
+
+# Local generated outputs
+slurm-*.out
+openems_cuda_project/
+
+# Large profiler/runtime artifacts
+*.nsys-rep
+*.ncu-rep
+*.qdrep
+*.sqlite

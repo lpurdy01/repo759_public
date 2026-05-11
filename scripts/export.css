@@ -1,0 +1,21 @@
+/* Force full-width content for PDF export */
+body {
+    max-width: none !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+img {
+    max-width: 100% !important;
+    height: auto !important;
+}
+
+table {
+    width: auto !important;
+}
+
+pre, code {
+    white-space: pre-wrap !important;
+    word-wrap: break-word !important;
+}

@@ -1,0 +1,150 @@
+#!/bin/bash
+#SBATCH --job-name=plane_fdtd_{AGENT_ID}_{ATTEMPT}
+#SBATCH --partition=instruction
+#SBATCH --time=0:{MAX_TIME_MIN}:00
+#SBATCH --nodes=1
+#SBATCH --ntasks=1
+#SBATCH --cpus-per-task=4
+#SBATCH --gres=gpu:rtx4000ada:1
+#SBATCH --mem=24G
+#SBATCH --output={EULER_HOME}/openems_cuda_project/agents/{AGENT_ID}/plane_%j.out
+
+# Gate 6 — Plane RCS milestone job.
+#
+# Tests the CUDA engine on a realistic open-domain EM problem:
+#   STL aircraft model (aluminium) + PML_8 absorbing boundaries
+#   + plane wave excitation.  NOT run on every agent iteration;
+#   submit once a managed-memory or other architectural opt lands.
+#
+# --mem=24G because PML_8 + CSXCAD CSX tree can consume 10-20 GB RAM.
+# If the job is OOM-killed, increase --mem or reduce SIMBOX.
+
+AGENT_ID={AGENT_ID}
+ATTEMPT={ATTEMPT}
+COMMIT={COMMIT}
+JOB_ID=$SLURM_JOB_ID
+
+EULER_HOME={EULER_HOME}
+REPO=$EULER_HOME/repos/repo759_public
+OPENEMS_PROJECT=$EULER_HOME/repos/openEMS-Project
+OPENEMS_SRC=$OPENEMS_PROJECT/openEMS
+OPENEMS_INNER_BUILD=$OPENEMS_PROJECT/build/openEMS-prefix/src/openEMS-build
+OPENEMS_VENV=$EULER_HOME/opt/openEMS/venv
+
+WORKSPACE=$EULER_HOME/openems_cuda_project/agents/$AGENT_ID
+TESTS=$REPO/FinalProject/tests
+STL_PATH=$REPO/FinalProject/test_targets/little_plane_asci_mesh.stl
+
+AGENT_INSTALL=$WORKSPACE/openEMS
+LOCK_FILE=$OPENEMS_SRC/FDTD/.agent_build.lock
+CUDA_OBJ=$OPENEMS_INNER_BUILD/CMakeFiles/openEMS.dir/FDTD/engine_cuda.cu.o
+
+mkdir -p "$WORKSPACE"
+mkdir -p "$AGENT_INSTALL"
+cd "$WORKSPACE"
+
+module load nvidia/cuda/12.5.0
+module load cmake/4.1.2
+export CC=/usr/bin/gcc
+export CXX=/usr/bin/g++
+
+echo "================================================================"
+echo " Gate 6 — Plane RCS"
+echo " Job $JOB_ID  agent=$AGENT_ID  attempt=$ATTEMPT  commit=$COMMIT"
+echo " Node: $(hostname)"
+echo " GPU:  $(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null || echo 'n/a')"
+echo "================================================================"
+
+if [ ! -d "$OPENEMS_INNER_BUILD" ]; then
+    echo "ERROR: openEMS inner build dir not found: $OPENEMS_INNER_BUILD"
+    exit 1
+fi
+if [ ! -f "$STL_PATH" ]; then
+    echo "ERROR: STL file not found: $STL_PATH"
+    echo "Run: git pull in $REPO to fetch test_targets/little_plane_asci_mesh.stl"
+    exit 1
+fi
+
+# ── Gate 1: Build (same flock-serialised cmake as main template) ──────────────
+echo "[1/4] Acquiring build lock..."
+(
+    flock -w 1800 200 || { echo "ERROR: build lock timeout"; exit 1; }
+    echo "      Copying engine_cuda.cu/h → openEMS source tree..."
+    cp "$WORKSPACE/engine_cuda.cu" "$OPENEMS_SRC/FDTD/engine_cuda.cu"
+    if [ -f "$WORKSPACE/engine_cuda.h" ]; then
+        cp "$WORKSPACE/engine_cuda.h" "$OPENEMS_SRC/FDTD/engine_cuda.h"
+    fi
+    rm -f "$CUDA_OBJ" "$CUDA_OBJ.d"
+    echo "      cmake build + install..."
+    cmake --build "$OPENEMS_INNER_BUILD" -j4 2>&1 || exit 1
+    cmake --install "$OPENEMS_INNER_BUILD" --prefix "$AGENT_INSTALL" 2>&1
+) 200>"$LOCK_FILE"
+
+BUILD_EXIT=$?
+if [ $BUILD_EXIT -ne 0 ]; then
+    echo "COMPILE_FAIL (cmake exited $BUILD_EXIT)"
+    exit 1
+fi
+echo "      Build: PASS"
+
+export LD_LIBRARY_PATH="$AGENT_INSTALL/lib:${LD_LIBRARY_PATH:-}"
+source "$OPENEMS_VENV/bin/activate"
+cd /tmp
+
+# ── Gate 6a: CPU plane run ─────────────────────────────────────────────────────
+echo ""
+echo "[2/4] Running CPU plane simulation (750 steps, PML_8, STL aircraft)..."
+python3 "$TESTS/run_plane.py" \
+    --engine cpu \
+    --output "$WORKSPACE/cpu_plane.h5" \
+    --stl_path "$STL_PATH"
+if [ $? -ne 0 ]; then echo "CPU_PLANE_FAIL"; exit 1; fi
+echo "      CPU plane: DONE"
+
+# ── Gate 6b: CUDA plane run ────────────────────────────────────────────────────
+echo ""
+echo "[3/4] Running CUDA plane simulation (750 steps, PML_8, STL aircraft)..."
+python3 "$TESTS/run_plane.py" \
+    --engine cuda \
+    --output "$WORKSPACE/cuda_plane.h5" \
+    --stl_path "$STL_PATH"
+if [ $? -ne 0 ]; then echo "CUDA_PLANE_FAIL"; exit 1; fi
+echo "      CUDA plane: DONE"
+
+# ── Gate 6c: Field comparison ──────────────────────────────────────────────────
+echo ""
+echo "[4/4] Comparing CPU vs CUDA plane fields..."
+python3 "$TESTS/validate_plane.py" \
+    --cpu   "$WORKSPACE/cpu_plane.h5" \
+    --cuda  "$WORKSPACE/cuda_plane.h5" \
+    --agent_id "$AGENT_ID" \
+    --attempt  "$ATTEMPT" \
+    --job_id   "$JOB_ID" \
+    --commit   "$COMMIT" \
+    --out      "$WORKSPACE/gate6_result.json"
+GATE6_EXIT=$?
+echo "--- gate6_result.json ---"
+cat "$WORKSPACE/gate6_result.json" 2>/dev/null || echo "(missing)"
+echo "---"
+
+if [ $GATE6_EXIT -ne 0 ]; then
+    echo "GATE6_FAIL"
+    exit 1
+fi
+
+# ── Bonus: scaling sweep while we have the GPU ────────────────────────────────
+echo ""
+echo "[bonus] Running Gate 4 scaling sweep [50³ 100³ 200³]..."
+python3 "$TESTS/bench_scale.py" \
+    --agent_id "$AGENT_ID" \
+    --attempt  "$ATTEMPT" \
+    --job_id   "$JOB_ID" \
+    --commit   "$COMMIT" \
+    --out      "$WORKSPACE/bench_scale_result.json"
+echo "--- bench_scale_result.json ---"
+cat "$WORKSPACE/bench_scale_result.json" 2>/dev/null || echo "(missing)"
+echo "---"
+
+echo "================================================================"
+echo " DONE. Results in $WORKSPACE/"
+echo "================================================================"
